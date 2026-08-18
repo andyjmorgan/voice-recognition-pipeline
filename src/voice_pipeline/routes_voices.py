@@ -473,9 +473,18 @@ def split(payload: dict = Body(...)) -> dict:
         pcm = np.frombuffer(wf.readframes(wf.getnframes()), dtype="<i2")
 
     embedder = get_embedder(cfg.speaker_model_path)
-    # A lower bar than the ingest uses: the reviewer has already said there are
-    # two people in here, so the job is to find where rather than to decide if.
-    runs = diarize.speaker_runs(embedder, pcm.astype(np.float32), join=0.72)
+    # The reviewer has already decided there are two people, so the job is to
+    # find where, keeping as much audio as possible.
+    #
+    # Note the direction: `join` is how closely a window must match the run so
+    # far to stay in it, so RAISING it breaks runs constantly and the minimum
+    # length then throws the fragments away. A first attempt at 0.72 kept 32%
+    # of a 9.4 s clip. At 0.45 with a 1.0 s floor the same clip keeps 90%, and
+    # a fixture with a known change at 3.0 s is still cut at 2.5 s — one window,
+    # which is as precise as a 1.5 s window can be.
+    runs = diarize.speaker_runs(
+        embedder, pcm.astype(np.float32), join=0.45, min_run_s=1.0
+    )
     if len(runs) < 2:
         return {"split": 0, "reason": "no speaker change found in this clip",
                 "runs": len(runs)}

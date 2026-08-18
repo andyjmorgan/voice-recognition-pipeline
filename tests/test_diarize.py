@@ -232,3 +232,21 @@ def test_mixed_clips_are_kept_not_deleted(db):
     evidence. Mixed clips stay, they are only ineligible."""
     add(db, "mixed_1", unit(np.random.default_rng(6).normal(size=256)), purity=0.02)
     assert db.one("SELECT COUNT(*) n FROM utterance")["n"] == 1
+
+
+def test_splitting_by_hand_keeps_most_of_the_audio(embedder):
+    """The manual split is judged on coverage as much as on boundaries.
+
+    Raising the join threshold breaks runs constantly and the minimum length
+    then discards the fragments — a first attempt kept under a third of a real
+    clip while reporting success. These are the settings the split endpoint
+    uses, and this pins their behaviour.
+    """
+    pcm = two_people()
+    runs = diarize.speaker_runs(embedder, pcm, join=0.45, min_run_s=1.0)
+
+    assert len(runs) >= 2, "the change must still be found"
+    covered = sum(r.duration_s for r in runs) / (len(pcm) / SR)
+    assert covered > 0.7, f"only {covered:.0%} of the clip survived the split"
+    # The boundary sits within one window of the real change at 3.0s.
+    assert any(abs(r.end_s - 3.0) <= 1.5 for r in runs[:-1])
