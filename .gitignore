@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+models/
+web/node_modules/
+web/dist/
+web/tsconfig.tsbuildinfo
+.env
+.env.local

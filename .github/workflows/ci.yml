@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Lint & test
+    runs-on: [self-hosted, Linux, X64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -e ".[dev]"
+
+      - name: Fetch the speaker model
+        # The parity and diarization tests need the real model; without it they
+        # skip, and a green run that skipped the substance is worse than a red one.
+        run: ./scripts/fetch_speaker_model.sh
+
+      - name: Ruff
+        run: .venv/bin/python -m ruff check src/ tests/
+
+      - name: Tests
+        run: .venv/bin/python -m pytest tests/ -q
+
+      - name: Assert nothing was skipped
+        run: |
+          out=$(.venv/bin/python -m pytest tests/ -q 2>&1 | tail -3)
+          echo "$out"
+          if echo "$out" | grep -q "skipped"; then
+            echo "tests skipped — the model or a fixture is missing in CI"; exit 1
+          fi
+
+  web:
+    name: Typecheck & build web
+    runs-on: [self-hosted, Linux, X64]
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - run: npm ci || npm install
+      - run: npx tsc --noEmit
+      - run: npm run build

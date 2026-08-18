@@ -1,0 +1,2 @@
+[console_scripts]
+voice-pipeline = voice_pipeline.main:run

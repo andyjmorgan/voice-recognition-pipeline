@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package voice.v1;
+
+option go_package = "github.com/andyjmorgan/voice-recognition-pipeline/gen/voice/v1;voicev1";
+
+// Who is speaking.
+//
+// The streaming call is the one the realtime gateway hooks: it pushes the
+// microphone feed and receives a speaker event twice a second. The service is
+// stateless per window — it reports what it sees in the last 1.5 seconds and
+// nothing more — so a dropped stream costs nothing and the caller owns how
+// those events become a decision about a turn.
+service VoiceRecognition {
+  // Push audio, receive speaker events as they are determined.
+  rpc Stream(stream AudioChunk) returns (stream SpeakerEvent);
+
+  // One clip, one answer. For batch work and for testing.
+  rpc Identify(AudioClip) returns (SpeakerResult);
+
+  // The enrolled voices and how well enrolled each one is.
+  rpc GetGallery(GalleryRequest) returns (Gallery);
+}
+
+message AudioChunk {
+  // Set on the first message of a stream; ignored afterwards.
+  string session_id = 1;
+  // PCM16, mono, 16 kHz, little-endian. May be empty on the opening message.
+  bytes pcm = 2;
+  // Milliseconds of audio before this chunk. Used to timestamp events; the
+  // service does not require it to be exact, only monotonic.
+  int64 offset_ms = 3;
+}
+
+message SpeakerEvent {
+  // End of the window this event describes. Events are retrospective: a window
+  // needs 1.5 s of audio, so the first arrives 1.5 s into speech.
+  int64 window_end_ms = 1;
+  // Empty when nobody was recognised. That is a normal answer, not an error:
+  // it means an unfamiliar voice, several people at once, or too little audio.
+  string speaker = 2;
+  string speaker_id = 3;
+  // Similarity to the matched voice, and its lead over the runner-up. The lead
+  // is what stops one sibling being reported as the other.
+  double score = 4;
+  double margin = 5;
+  int32 gallery_size = 6;
+}
+
+message AudioClip {
+  bytes pcm = 1;                 // PCM16 mono 16 kHz
+  string session_id = 2;         // optional, for archiving
+  int32 idx = 3;
+  string transcript = 4;         // optional, stored with the clip
+  bool archive = 5;              // keep this clip for the review queue
+}
+
+message SpeakerResult {
+  string speaker = 1;
+  string speaker_id = 2;
+  double score = 3;
+  double margin = 4;
+  double dur_s = 5;
+  int32 gallery_size = 6;
+  string utterance_id = 7;       // set when archived
+  // True when the clip holds more than one voice. Such a clip is never used to
+  // define anyone: an average of two people points where neither of them is.
+  bool mixed = 8;
+}
+
+message GalleryRequest {}
+
+message Gallery {
+  int64 rev = 1;
+  string model = 2;
+  repeated Speaker speakers = 3;
+}
+
+message Speaker {
+  string speaker_id = 1;
+  string name = 2;
+  int32 n_utterances = 3;
+  double seconds = 4;
+  bool enrolled = 5;
+}

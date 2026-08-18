@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voice-pipeline"
+version = "0.1.0"
+description = "Speaker recognition for the Reachy Mini realtime gateway"
+requires-python = ">=3.12"
+license = {text = "MIT"}
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "numpy>=1.24",
+    "scipy>=1.11",
+    "onnxruntime>=1.17",
+    "boto3>=1.34",
+    "grpcio>=1.62",
+    "protobuf>=4.25",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-asyncio", "ruff", "httpx", "grpcio-tools>=1.62"]
+
+[project.scripts]
+voice-pipeline = "voice_pipeline.main:run"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# Generated protobuf stubs are not ours to format.
+extend-exclude = ["src/voice_pipeline/gen"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's dependency injection is expressed as calls in argument defaults.
+# That is the framework's idiom, not the mutable-default bug B008 exists to catch.
+extend-immutable-calls = [
+    "fastapi.Body",
+    "fastapi.Depends",
+    "fastapi.Header",
+    "fastapi.Query",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
