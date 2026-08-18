@@ -19,11 +19,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Flag,
+  KeyRound,
   Plus,
+  Scissors,
   Trash2,
   X,
 } from 'lucide-react'
-import { api, voiceClipUrl, type Speaker, type VoiceQueueItem } from '@/lib/api'
+import { api, getApiKey, setApiKey, voiceClipUrl, type Speaker, type VoiceQueueItem } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { AudioPlayer, type AudioHandle } from '@/components/AudioPlayer'
 import { Badge, Button, Card, CardBody, Spinner } from '@/components/ui'
@@ -65,6 +67,11 @@ export function VoiceFocus({
   const [last, setLast] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [newName, setNewName] = useState('')
+  // Every decision here is a write, so without a key nothing works. Ask once,
+  // loudly, instead of letting each click fail into a line of grey text.
+  const [needKey, setNeedKey] = useState(!getApiKey())
+  const [keyInput, setKeyInput] = useState('')
+  const [splitting, setSplitting] = useState(false)
 
   const player = useRef<AudioHandle | null>(null)
   const preloadRef = useRef<HTMLAudioElement | null>(null)
@@ -145,8 +152,9 @@ export function VoiceFocus({
           setLast(label)
         }
         onFiled()
-      } catch {
-        setLast('that one would not file')
+      } catch (e) {
+        if (e instanceof Error && e.message === 'NO_API_KEY') setNeedKey(true)
+        else setLast('that one would not file')
       } finally {
         setBusy(false)
       }
@@ -164,8 +172,9 @@ export function VoiceFocus({
       setRemaining((t) => Math.max(0, t - 1))
       setI((x) => x + 1)
       setLast('set aside')
-    } catch {
-      setLast('could not set that aside')
+    } catch (e) {
+      if (e instanceof Error && e.message === 'NO_API_KEY') setNeedKey(true)
+      else setLast('could not set that aside')
     } finally {
       setBusy(false)
     }
@@ -191,6 +200,27 @@ export function VoiceFocus({
       setBusy(false)
     }
   }, [c, busy, decided, reviewer, onFiled])
+
+  const splitClip = useCallback(async () => {
+    if (!c || busy) return
+    setSplitting(true)
+    try {
+      const r = await api.voices.split({ utterance_id: c.utterance_id, reviewer })
+      if (r.split === 0) {
+        setLast(r.reason || 'no speaker change found in this clip')
+      } else {
+        // The pieces enter the queue on their own; this clip is set aside.
+        setDeck((list) => list.filter((x) => x.utterance_id !== c.utterance_id))
+        setLast(`split into ${r.split} — the pieces are back in the queue`)
+        onFiled()
+      }
+    } catch (e) {
+      if (e instanceof Error && e.message === 'NO_API_KEY') setNeedKey(true)
+      else setLast('could not split that one')
+    } finally {
+      setSplitting(false)
+    }
+  }, [c, busy, reviewer, onFiled])
 
   const addPerson = useCallback(async () => {
     const name = newName.trim()
@@ -234,6 +264,9 @@ export function VoiceFocus({
       } else if (k === 'f') {
         void flagIt()
         e.preventDefault()
+      } else if (k === 'x') {
+        void splitClip()
+        e.preventDefault()
       } else if (k === 'a') {
         setAdding(true)
         e.preventDefault()
@@ -267,7 +300,55 @@ export function VoiceFocus({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [armed, people, junk, suggested, decided, file, flagIt, clearDecision, deck.length, onExit])
+  }, [armed, people, junk, suggested, decided, file, flagIt, splitClip, clearDecision,
+      deck.length, onExit])
+
+  if (needKey) {
+    return (
+      <Card className="mx-auto max-w-lg p-8 text-center">
+        <KeyRound className="mx-auto size-8 text-warning" />
+        <p className="mt-3 text-lg font-semibold">This needs the API key</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Naming a voice changes who the robot thinks it is talking to, so every
+          decision here is authenticated. Paste the key once and it is remembered
+          in this browser.
+        </p>
+        <div className="mt-4 flex gap-2">
+          <input
+            autoFocus
+            type="password"
+            value={keyInput}
+            onChange={(e) => setKeyInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && keyInput.trim()) {
+                setApiKey(keyInput)
+                setNeedKey(false)
+              }
+              e.stopPropagation()
+            }}
+            placeholder="API key"
+            className={cn(
+              'h-11 flex-1 rounded-2xl border border-border bg-background px-4 text-sm',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            )}
+          />
+          <Button
+            variant="primary"
+            disabled={!keyInput.trim()}
+            onClick={() => {
+              setApiKey(keyInput)
+              setNeedKey(false)
+            }}
+          >
+            Save
+          </Button>
+        </div>
+        <Button className="mt-3" variant="ghost" onClick={onExit}>
+          Back
+        </Button>
+      </Card>
+    )
+  }
 
   if (!c) {
     return (
@@ -492,6 +573,23 @@ export function VoiceFocus({
                     </button>
                   )
                 })}
+                <button
+                  disabled={busy || splitting}
+                  onClick={() => void splitClip()}
+                  className={cn(
+                    'flex items-center justify-center gap-2 rounded-2xl border border-border',
+                    'bg-muted px-3 py-4 text-sm font-medium text-muted-foreground',
+                    'transition-all duration-200 hover:bg-secondary hover:text-foreground',
+                    'disabled:opacity-50',
+                  )}
+                  title="Two people speaking back to back? Cut this clip where the voice changes; the pieces come back as their own clips."
+                >
+                  {splitting ? <Spinner /> : <Scissors className="size-4 shrink-0" />}
+                  Split
+                  <kbd className="rounded bg-background/60 px-1 font-mono text-[10px] opacity-70">
+                    x
+                  </kbd>
+                </button>
                 <button
                   disabled={busy}
                   onClick={() => void flagIt()}

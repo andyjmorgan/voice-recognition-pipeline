@@ -441,6 +441,89 @@ def utterances(
     }
 
 
+@router.post("/split", dependencies=[Depends(require_api_key)])
+def split(payload: dict = Body(...)) -> dict:
+    """Cut a clip where the voice changes.
+
+    The ingest does this automatically for clips it can tell are mixed, but the
+    ear is better than the threshold: two people speaking back to back, each
+    clearly, can leave a clip whose windows still agree well enough to pass as
+    one voice. This is the manual version — the reviewer heard it, so split it.
+
+    The original is kept and set aside rather than deleted. It is the evidence,
+    and a split that turns out to be wrong should be recoverable.
+    """
+    utt_id = payload.get("utterance_id")
+    if not utt_id:
+        raise HTTPException(400, "utterance_id is required")
+    d, st = db(), store()
+    row = d.one(
+        "SELECT session, idx, clip_key, transcript, dur_s FROM utterance WHERE utterance_id=?",
+        (utt_id,),
+    )
+    if row is None:
+        raise HTTPException(404, f"no such utterance {utt_id}")
+
+    key = row["clip_key"] or f"utterances/{row['session']}/{row['idx']:04d}.wav"
+    try:
+        raw = st.get(key)
+    except Exception as e:
+        raise HTTPException(404, f"clip audio missing: {e}") from e
+    with wave.open(io.BytesIO(raw), "rb") as wf:
+        pcm = np.frombuffer(wf.readframes(wf.getnframes()), dtype="<i2")
+
+    embedder = get_embedder(cfg.speaker_model_path)
+    # A lower bar than the ingest uses: the reviewer has already said there are
+    # two people in here, so the job is to find where rather than to decide if.
+    runs = diarize.speaker_runs(embedder, pcm.astype(np.float32), join=0.72)
+    if len(runs) < 2:
+        return {"split": 0, "reason": "no speaker change found in this clip",
+                "runs": len(runs)}
+
+    made = []
+    from .embed import pack
+
+    for k, run in enumerate(runs):
+        a, b = int(run.start_s * 16000), int(run.end_s * 16000)
+        piece = pcm[a:b]
+        if len(piece) < 1.0 * 16000:
+            continue
+        sid = f"{utt_id}-m{k:02d}"
+        clip_key = f"utterances/{row['session']}/{row['idx']:04d}-m{k:02d}.wav"
+        st.put(clip_key, wav_bytes(piece), "audio/wav")
+        st.put_json(
+            clip_key[:-4] + ".json",
+            {
+                "utterance_id": sid,
+                "session": row["session"],
+                "idx": row["idx"],
+                "dur_s": round(run.duration_s, 2),
+                "transcript": "",
+                "parent_id": utt_id,
+                "parent_transcript": (row["transcript"] or "")[:200],
+                "start_in_parent_s": run.start_s,
+                "source": "human-split",
+                "captured_at": datetime.now(UTC).isoformat(),
+                "background_session": False,
+                "f0_hz": f0_median(piece),
+                "clip_key": clip_key,
+                "purity": run.cohesion,
+                "n_voices": 1,
+                "embedding": pack(run.embedding),
+            },
+        )
+        made.append({"utterance_id": sid, "dur_s": round(run.duration_s, 2),
+                     "start_in_parent_s": run.start_s})
+
+    if made:
+        # The parent is superseded by its pieces: set aside, not deleted.
+        group.set_flag(d, st, utt_id, True, payload.get("reviewer", "unknown"),
+                       note=f"split into {len(made)} pieces by hand")
+        group.sync_from_store(d, st)
+        group.recluster(d, cfg)
+    return {"split": len(made), "pieces": made}
+
+
 @router.post("/flag", dependencies=[Depends(require_api_key)])
 def flag(payload: dict = Body(...)) -> dict:
     """Set a clip aside: still unrated, but out of the run so it stops arriving.

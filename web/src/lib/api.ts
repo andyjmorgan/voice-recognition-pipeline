@@ -25,7 +25,10 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     },
   })
   if (!r.ok) {
-    if (r.status === 401) throw new Error('needs an API key — set it above')
+    // Distinguishable so callers can prompt rather than show a footnote: a
+    // wizard that silently refuses every click is worse than one that stops.
+    if (r.status === 401) throw new Error('NO_API_KEY')
+    if (r.status === 403) throw new Error('NO_API_KEY')
     if (r.status === 503) throw new Error('this service has no API key configured')
     let detail = `HTTP ${r.status}`
     try {
@@ -102,6 +105,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  split: (body: { utterance_id: string; reviewer: string }) =>
+    req<{ split: number; reason?: string; pieces?: Array<{ utterance_id: string }> }>(
+      '/api/voices/split',
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
   flag: (body: { utterance_id: string; flagged: boolean; reviewer: string; note?: string }) =>
     req<{ utterance_id: string; flagged: boolean }>('/api/voices/flag', {
       method: 'POST',
