@@ -332,9 +332,13 @@ def test_background_audio_never_reaches_the_gallery(db, cfg):
 
 
 def test_junk_is_matched_against_any_binned_clip(db, cfg):
-    """A television is many voices. Its centre points nowhere, so binned TV
-    kept reappearing; nearest neighbour asks whether a clip sounds like ANY
-    clip already binned."""
+    """A television is many voices, so its centre points nowhere; nearest
+    neighbour asks whether a clip sounds like ANY clip already binned.
+
+    Off by default — see test_junk_is_not_binned_automatically_by_default — so
+    this enables it to test the mechanism itself.
+    """
+    cfg.junk_nn = 0.60
     store = FakeStore()
     tv_one, tv_two = voice(21), voice(22)  # nothing alike, as two channels are
     add_utterance(db, "tv_0001", tv_one)
@@ -351,8 +355,9 @@ def test_junk_is_matched_against_any_binned_clip(db, cfg):
 
 
 def test_junk_is_checked_before_people(db, cfg):
-    """A television can score respectably against a person, and filing it as
-    one is the mistake that costs a real voice."""
+    """When binning is enabled, it is checked first: a television can score
+    respectably against a person, and filing it as one costs a real voice."""
+    cfg.junk_nn = 0.60
     store = FakeStore()
     tv = voice(23)
     add_utterance(db, "tv_0001", tv)
@@ -495,3 +500,35 @@ def test_assignment_runs_out_the_cascade_on_a_rebuild(db, cfg):
     assert filed >= 3 + one_pass, "running it out must place at least as much as one pass"
     # And it must stop rather than loop.
     assert group.auto_assign_until_settled(db, cfg)["passes"] <= 2
+
+
+def test_junk_is_not_binned_automatically_by_default(db, cfg):
+    """A junk pile is defined by what is not useful, not by whose voice it is:
+    it fills with room audio and overlapping speech, both full of the
+    household's own voices. Matching a person against it is partly matching
+    them against themselves, and every clip wrongly binned makes the next pass
+    worse. Recalibration at 740 binned clips found no safe threshold at all."""
+    store = FakeStore()
+    tv = voice(61)
+    add_utterance(db, "tv_0001", tv)
+    group.assign_utterances(db, store, ["tv_0001"], group.BACKGROUND_SPEAKER, "andy")
+
+    add_utterance(db, "tv_0002", utterance_near(tv, 0.1, 61))
+    result = group.auto_assign(db, cfg)
+
+    assert cfg.junk_nn == 0, "automatic binning is off unless a threshold is set"
+    assert result["binned_as_junk"] == 0
+    assert db.one("SELECT speaker_id FROM utterance WHERE utterance_id='tv_0002'")[
+        "speaker_id"] is None, "it waits for a human rather than guessing"
+
+
+def test_junk_binning_still_works_when_deliberately_enabled(db, cfg):
+    """The mechanism stays: a pile that really is all television can use it."""
+    cfg.junk_nn = 0.60
+    store = FakeStore()
+    tv = voice(62)
+    add_utterance(db, "tv_0001", tv)
+    group.assign_utterances(db, store, ["tv_0001"], group.BACKGROUND_SPEAKER, "andy")
+
+    add_utterance(db, "tv_0002", utterance_near(tv, 0.1, 62))
+    assert group.auto_assign(db, cfg)["binned_as_junk"] == 1

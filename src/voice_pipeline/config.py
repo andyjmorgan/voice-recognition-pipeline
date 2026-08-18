@@ -59,10 +59,24 @@ class Config:
     assign_hi: float = field(default_factory=lambda: float(os.getenv("VOICE_ASSIGN_HI", "0.50")))
     assign_margin: float = field(default_factory=lambda: float(
         os.getenv("VOICE_ASSIGN_MARGIN", "0.10")))
-    # Junk (a television, a radio, people talking over each other) is not one
-    # voice, so a centroid over it points nowhere. It is matched by nearest
-    # neighbour instead: at 0.60 that caught 79% of it with no person ever binned.
-    junk_nn: float = field(default_factory=lambda: float(os.getenv("VOICE_JUNK_NN", "0.60")))
+    # Automatic junk binning, off by default — 0 disables it.
+    #
+    # It was a nearest-neighbour match against everything already binned, and it
+    # worked when the pile was small and mostly television. It does not survive
+    # contact with a real one. Recalibrated at 740 binned clips there is no
+    # threshold that bins no people at all: even at 0.85, clips of the household
+    # land closer to the pile than the gate.
+    #
+    # The reason is structural rather than a bad number. A junk pile is defined
+    # by what is not useful, not by whose voice it is — it accumulates room
+    # audio and overlapping speech, both full of the household's own voices. So
+    # matching a person against it is partly matching them against themselves,
+    # and every clip it wrongly bins puts more of that person into the pile,
+    # which makes the next pass worse.
+    #
+    # Binning is left to a human, who does it in one keystroke. Set a threshold
+    # here only if the pile is genuinely all television.
+    junk_nn: float = field(default_factory=lambda: float(os.getenv("VOICE_JUNK_NN", "0")))
     cluster_distance: float = field(default_factory=lambda: float(
         os.getenv("VOICE_CLUSTER_DISTANCE", "0.5")))
     purity_min: float = field(default_factory=lambda: float(os.getenv("VOICE_PURITY_MIN", "0.60")))

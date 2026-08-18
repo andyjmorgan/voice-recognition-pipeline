@@ -398,7 +398,9 @@ def auto_assign(db: Db, cfg: Config) -> dict:
     two close matches is how a voice silently gets attributed to a sibling.
     """
     ids, gallery = load_gallery(db)
-    junk_ids, junk_vecs = load_junk(db)
+    # Disabled by default: see Config.junk_nn for why a junk pile cannot be
+    # used to reject audio safely.
+    junk_ids, junk_vecs = load_junk(db) if cfg.junk_nn > 0 else ([], np.zeros((0, 0), np.float32))
     people = [i for i, sid in enumerate(ids)
               if (db.one("SELECT kind FROM speaker WHERE speaker_id=?", (sid,)) or {})["kind"]
               == "person"]
